@@ -5,7 +5,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 PixelC3 and its procedural examples are distributed under the GNU
 General Public License, version 3 or later. See LICENSE for the complete
 license and warranty disclaimer. The example images were generated with
-the procedure in tools/blender_demo.py.
+tools/blender_demo.py and tools/blender_sampling_demo.py.
 
 Reference palettes
 
@@ -26,6 +26,9 @@ Further sources and representation limits are documented in
 docs/PALETTE_REFERENCES.md.
 
 Processing references
+
+Area sampling, cluster sampling and alpha cutout were inspired by SLK_img2pixel by Lukas Holzbeierlein.
+https://github.com/Captain4LK/SoftLK-tools/tree/master/SLK_img2pixel
 
 Oklab conversion uses Björn Ottosson's published transform.
 https://bottosson.github.io/posts/oklab/

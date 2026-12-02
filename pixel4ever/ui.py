@@ -114,6 +114,7 @@ def draw_grid(layout, s, ready):
     if ready:
         box.label(text=grid_summary(s))
     box.prop(s, 'downscale', text='Sampling')
+    box.prop(s, 'alpha_threshold', slider=True)
 
 
 def draw_color(layout, s):
@@ -145,6 +146,7 @@ def draw_color(layout, s):
             if s.palette_preset == 'CUSTOM_PALETTE':
                 box.prop(s, 'custom_palette', text='Swatch Image')
             box.prop(s, 'apply_space', text='Match Colors')
+        box.operator('pixel4ever.import_palette', icon='IMPORT')
 
 
 def draw_dither(layout, s):

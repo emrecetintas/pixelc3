@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- Add **Area / Box** sampling for downscaling detailed textures and **Alpha Cutout** for hard-edged sprites.
+- Add **Cluster** sampling for sharper color boundaries when shrinking images.
+- Import JASC `.pal`, GIMP `.gpl`, and RGB `.hex` palettes as packed Blender swatches.
+
 ## 0.4.3
 
 - Rename the Blender add-on to **PixelC3**. Existing Blender projects and saved styles retain their settings.

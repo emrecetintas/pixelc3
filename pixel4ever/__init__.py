@@ -5,7 +5,7 @@
 bl_info = {
     "name": "PixelC3",
     "author": "PixelC3 contributors",
-    "version": (0, 4, 3),
+    "version": (0, 5, 0),
     "blender": (4, 2, 0),
     "location": "Image Editor / 3D View > Sidebar > PixelC3",
     "description": "Pixelate textures with dithering, generated palettes and retro color modes",

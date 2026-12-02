@@ -83,7 +83,8 @@ def validate(settings, document):
                 good = False
             if not good:
                 raise ValueError(f'Invalid value for {prop.name}')
-    return values
+    # Styles saved before Alpha Cutout always preserved sampled transparency.
+    return {'alpha_threshold': settings.bl_rna.properties['alpha_threshold'].default, **values}
 
 
 def apply(settings, document):

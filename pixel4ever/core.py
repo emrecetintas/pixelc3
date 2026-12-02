@@ -10,6 +10,7 @@ import numpy as np
 from .palettes import get_palette
 
 MAX_PIXELS = 16_777_216  # 4K square, including Hald-16 LUT export
+_CLUSTER_AXIS_LIMIT = 32
 
 
 @dataclass
@@ -50,6 +51,7 @@ class Settings:
     default_lut: bool = False
     seed: int = 0
     output_size: str = "SOURCE"
+    alpha_threshold: float = 0.0
 
 
 @dataclass
@@ -138,14 +140,118 @@ def grid_size(width, height, settings):
     return max(1, min(width, int(x))), max(1, min(height, int(y)))
 
 
-def resize(image, width, height, mode="NEAREST"):
-    """Center-aligned resampling with clamped edges and premultiplied alpha."""
+def _area_axis(image, axis, size, premultiply):
+    """Average source pixels by their overlap with each output cell on one axis."""
+    source = np.swapaxes(image, axis, 1)
+    rows, length = source.shape[:2]
+    out = np.empty((rows, size, 4), np.float32)
+    starts, remainders = np.divmod(np.arange(size, dtype=np.int64) * length, size)
+    fractions = (remainders[1:] / size)[None, :, None]
+    stripe = max(1, min(128, 131072 // length))
+    for start in range(0, rows, stripe):
+        part = source[start:start + stripe]
+        if premultiply:
+            part = part.copy()
+            part[..., :3] *= part[..., 3:4]
+        sums = np.add.reduceat(part, starts, axis=1, dtype=np.float64)
+        # Split each boundary pixel between the cells on either side of it.
+        partial = part[:, starts[1:]] * fractions
+        sums[:, :-1] += partial
+        sums[:, 1:] -= partial
+        out[start:start + len(part)] = sums * (size / length)
+    return np.swapaxes(out, axis, 1)
+
+
+def _resize_area(image, width, height):
+    h, w = image.shape[:2]
+    if width > w or height > h:
+        raise ValueError("Area sampling requires output dimensions at or below the source size")
+    axes = ((1, width), (0, height))
+    if height * w < width * h:
+        axes = axes[::-1]  # Shrink the most on the first pass to keep the intermediate small.
+    out = image
+    for axis, size in axes:
+        if size != image.shape[axis]:
+            out = _area_axis(out, axis, size, premultiply=out is image)
+    rgb, alpha = out[..., :3], out[..., 3:4]
+    np.divide(rgb, alpha, out=rgb, where=alpha > 0)
+    return np.clip(out, 0, 1, out=out)
+
+
+def _cluster_axis_samples(length, size, cells, span, rng):
+    left = cells[:, None] * length
+    if span > _CLUSTER_AXIS_LIMIT:
+        # Jitter within equal strata to avoid locking onto a repeating texture.
+        strata = np.arange(_CLUSTER_AXIS_LIMIT) + rng.random((len(cells), _CLUSTER_AXIS_LIMIT))
+        positions = ((left + strata * (length / _CLUSTER_AXIS_LIMIT)) / size).astype(np.int64)
+        return np.minimum(positions, length - 1), np.ones(positions.shape, np.float32)
+    positions = left // size + np.arange(span)
+    right = left + length
+    overlap = np.minimum(right, (positions + 1) * size) - np.maximum(left, positions * size)
+    return np.minimum(positions, length - 1), (np.maximum(overlap, 0) / size).astype(np.float32)
+
+
+def _dominant_cluster(colors, weights):
+    """Fit up to three RGB groups per cell and return the heaviest centroid."""
+    rows = np.arange(len(colors))
+    groups = np.arange(3)
+    seeds = [colors[rows, weights.argmax(axis=1)]]
+    nearest = np.full_like(weights, np.inf)
+    for _ in range(2):
+        delta = colors - seeds[-1][:, None, :]
+        nearest = np.minimum(nearest, np.einsum('...c,...c->...', delta, delta))
+        seeds.append(colors[rows, (nearest * weights).argmax(axis=1)])
+    centers = np.stack(seeds, axis=1)
+    for _ in range(5):
+        delta = colors[:, :, None, :] - centers[:, None, :, :]
+        labels = np.einsum('...c,...c->...', delta, delta).argmin(axis=2)
+        members = (labels[:, :, None] == groups) * weights[:, :, None]
+        totals = members.sum(axis=1)
+        sums = members.swapaxes(1, 2) @ colors
+        updated = np.divide(sums, totals[..., None], out=centers.copy(), where=totals[..., None] > 0)
+        if np.array_equal(updated, centers):
+            break
+        centers = updated
+    return centers[rows, totals.argmax(axis=1)]
+
+
+def _resize_cluster(image, width, height, progress):
+    h, w = image.shape[:2]
+    out = _resize_area(image, width, height)
+    span_x = w // width + 2 * bool(w % width)
+    span_y = h // height + 2 * bool(h % height)
+    samples = min(span_x, _CLUSTER_AXIS_LIMIT) * min(span_y, _CLUSTER_AXIS_LIMIT)
+    step = 65536 // samples
+    rng = np.random.default_rng(0)
+    for start in range(0, width * height, step):
+        y, x = np.divmod(np.arange(start, min(start + step, width * height)), width)
+        xs, wx = _cluster_axis_samples(w, width, x, span_x, rng)
+        ys, wy = _cluster_axis_samples(h, height, y, span_y, rng)
+        pixels = image[ys[:, :, None], xs[:, None, :]].reshape(-1, samples, 4)
+        coverage = (wy[:, :, None] * wx[:, None, :]).reshape(-1, samples)
+        weights = coverage * pixels[..., 3]
+        # Keep the exact area result if stratified samples miss a tiny visible detail.
+        has_color = (weights > 0).any(axis=1)
+        if has_color.any():
+            centers = _dominant_cluster(pixels[has_color, :, :3], weights[has_color])
+            out[y[has_color], x[has_color], :3] = centers
+        if progress:
+            progress((start + len(x)) / (width * height))
+    return np.clip(out, 0, 1, out=out)
+
+
+def resize(image, width, height, mode="NEAREST", *, progress=None):
+    """Resample with clamped edges and premultiply alpha when mixing pixels."""
     h, w = image.shape[:2]
     width, height = int(width), int(height)
     if min(width, height) < 1 or width * height > MAX_PIXELS:
         raise ValueError("Invalid or excessively large output resolution")
     if (width, height) == (w, h):
         return image.copy()
+    if mode == "AREA":
+        return _resize_area(image, width, height)
+    if mode == "CLUSTER":
+        return _resize_cluster(image, width, height, progress)
     xs = (np.arange(width, dtype=np.float32) + .5) * w / width - .5
     ys = (np.arange(height, dtype=np.float32) + .5) * h / height - .5
     if mode == "NEAREST":
@@ -254,6 +360,13 @@ def palette_from_image(image):
     if len(colors) > 256:
         raise ValueError("Custom palette must contain at most 256 distinct visible colors")
     return colors.astype(np.float32) / 255
+
+
+def palette_swatch(palette):
+    swatch = np.ones((16, 16, 4), np.float32)
+    swatch[..., :3] = palette[0]
+    swatch.reshape(-1, 4)[:len(palette), :3] = palette
+    return swatch
 
 
 def generate_palette(image, settings, progress=None):
@@ -439,14 +552,24 @@ def blend_dither(rgb, texture, settings, mask):
     return np.clip(linear_to_srgb(out) if linear else out, 0, 1)
 
 
-def quantize_channels(rgb, settings, texture=None, mask=None):
+def _channel_range(rgb, visible):
+    if visible is None:
+        return rgb.min(axis=(0, 1)), rgb.max(axis=(0, 1))
+    if not visible.any():
+        zero = np.zeros(3, np.float32)
+        return zero, zero
+    return (rgb.min(axis=(0, 1), where=visible[..., None], initial=1),
+            rgb.max(axis=(0, 1), where=visible[..., None], initial=0))
+
+
+def quantize_channels(rgb, settings, texture=None, mask=None, *, visible=None):
     levels = 2 ** settings.channel_bits if settings.channel_mode == "BITS" else settings.channel_colors
     levels = max(2, min(256, int(levels)))
     threshold = .5
     if texture is not None:
         threshold = .5 + (texture - .5) * settings.strength * mask[..., None]
     if settings.range_adaptive:
-        low, high = rgb.min(axis=(0, 1)), rgb.max(axis=(0, 1))
+        low, high = _channel_range(rgb, visible)
         span = high - low
         normalized = np.divide(rgb - low, span, out=np.zeros_like(rgb), where=span > 1e-8)
         return np.clip(np.floor(normalized * (levels - 1) + threshold), 0, levels - 1) / (levels - 1) * span + low
@@ -465,8 +588,12 @@ def floyd_steinberg(rgb, alpha, settings, palette=None, mask=None, progress=None
     if palette is None:
         levels = 2 ** settings.channel_bits if settings.channel_mode == 'BITS' else settings.channel_colors
         levels = max(2, min(256, int(levels))) - 1
-        low = rgb.min(axis=(0, 1)) if settings.range_adaptive else np.zeros(3, np.float32)
-        span = rgb.max(axis=(0, 1)) - low if settings.range_adaptive else np.ones(3, np.float32)
+        if settings.range_adaptive:
+            visible = alpha > 0 if settings.alpha_threshold > 0 else None
+            low, high = _channel_range(rgb, visible)
+            span = high - low
+        else:
+            low, span = np.zeros(3, np.float32), np.ones(3, np.float32)
         inverse = np.divide(levels, span, out=np.zeros(3, np.float32), where=span > 1e-8)
         step = span / levels
     else:
@@ -542,11 +669,16 @@ def process(image, settings=None, *, custom_dither=None, custom_mask=None,
     source = image_array(image)
     height, width = source.shape[:2]
     gw, gh = grid_size(width, height, settings)
-    mode = "NEAREST" if settings.downscale == "NEAREST" else "BILINEAR"
-    small = resize(source, gw, gh, mode)
-    report(.08, "Sampling pixel grid")
     if settings.default_lut and settings.quantize == "PALETTE":
         return Result(make_hald(progress=lambda f: report(.1 + .88 * f, "Building identity LUT")), None, (gw, gh), "LUT")
+    mode = {"NEAREST": "NEAREST", "AREA": "AREA", "CLUSTER": "CLUSTER"}.get(settings.downscale, "BILINEAR")
+    report(.03, "Sampling pixel grid")
+    small = resize(source, gw, gh, mode, progress=lambda f: report(.03 + .05 * f, "Sampling pixel grid"))
+    visible = None
+    if settings.alpha_threshold > 0:
+        visible = small[..., 3] >= settings.alpha_threshold
+        small[..., 3] = visible
+        small[..., :3][~visible] = 0
     palette = None
     if settings.quantize == "GENERATE":
         report(.1, "Generating palette")
@@ -561,10 +693,7 @@ def process(image, settings=None, *, custom_dither=None, custom_mask=None,
     if settings.quantize == "GENERATE" and settings.output_lut:
         return Result(make_hald(palette, settings.apply_space, progress=lambda f: report(.4 + .58 * f, "Building palette LUT")), palette, (gw, gh), "LUT")
     if settings.quantize == "GENERATE" and settings.output_palette:
-        swatch = np.ones((16, 16, 4), np.float32)
-        swatch[..., :3] = palette[0]
-        swatch.reshape(-1, 4)[:len(palette), :3] = palette
-        return Result(swatch, palette, (gw, gh), "PALETTE")
+        return Result(palette_swatch(palette), palette, (gw, gh), "PALETTE")
     diffusion = settings.dither == 'FLOYD_STEINBERG'
     if diffusion and settings.quantize != 'CHANNELS' and palette is None:
         raise ValueError('Floyd–Steinberg needs Per Channel, Generate Custom Palette, or a palette profile; custom Hald LUTs are not supported')
@@ -590,7 +719,8 @@ def process(image, settings=None, *, custom_dither=None, custom_mask=None,
                 small[..., :3] = blend_dither(small[..., :3], texture, settings, mask)
         report(.5, "Applying colors")
         if settings.quantize == "CHANNELS":
-            small[..., :3] = quantize_channels(small[..., :3], settings, texture if aware else None, mask)
+            small[..., :3] = quantize_channels(small[..., :3], settings, texture if aware else None, mask,
+                                                visible=visible)
         elif palette is not None:
             # Hardware RGB grids can be quantized directly in RGB space, avoiding
             # unnecessary searches through palettes of 4096 or 32768 entries.

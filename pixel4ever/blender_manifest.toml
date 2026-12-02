@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "pixel4ever"
-version = "0.4.3"
+version = "0.5.0"
 name = "PixelC3"
 tagline = "Pixelate textures with dithering and retro color palettes"
 maintainer = "PixelC3 contributors"
@@ -10,4 +10,4 @@ blender_version_min = "4.2.0"
 license = ["SPDX:GPL-3.0-or-later"]
 
 [permissions]
-files = "Load textures, save presets, and export PNG images"
+files = "Load textures and palettes, save presets, and export PNG images"

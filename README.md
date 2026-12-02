@@ -11,7 +11,7 @@ A Blender add-on for turning image textures into pixel art. Set the pixel grid, 
 Requires Blender 4.2 or newer. Use the extension ZIP from the project's releases or build it from the checkout with `python3 tools/build.py` (Python 3.11+).
 
 1. In Blender, open **Edit → Preferences → Get Extensions**.
-2. Open the menu at the top right, choose **Install from Disk**, and select `pixelc3-0.4.3-extension.zip`. Local builds are in `dist/`.
+2. Open the menu at the top right, choose **Install from Disk**, and select `pixelc3-0.5.0-extension.zip`. Local builds are in `dist/`.
 3. Enable PixelC3. In an **Image Editor** or **3D View**, press **N** and open the **PixelC3** tab.
 
 The build also produces a `-legacy.zip` for the legacy Add-ons installer. Use a single install method. Install the updated extension ZIP over an existing extension to upgrade.
@@ -19,7 +19,7 @@ The build also produces a `-legacy.zip` for the legacy Add-ons installer. Use a 
 ## Use
 
 1. **Open Image**, select an image in the source card, or **Use Current** from the Image Editor / active material.
-2. In **Look → Pixel Grid**, set the **Short Edge** count or enable **Independent X / Y**. Choose **Crisp / Nearest** or **Smooth / Bilinear** sampling. The computed grid size appears beneath the controls.
+2. In **Look → Pixel Grid**, set the **Short Edge** count or enable **Independent X / Y**. Choose **Crisp / Nearest**, **Smooth / Bilinear**, **Area / Box**, or **Cluster**. Area sampling averages each cell to reduce aliasing in detailed textures. Cluster uses the largest group of similar visible colors in each cell to keep color boundaries crisp. Set **Alpha Cutout** to `0.5` for hard sprite edges. Grid cells at or above that alpha become opaque and the rest become transparent. The default `0` preserves sampled transparency.
 3. In **Look → Color**, choose **Source Colors**, **Build Palette**, **Channel Levels**, or **Palette / LUT**. Choose the palette size or reference profile. **Palette Tuning** holds refinement, starting colors, color space, dark detail and forced extrema.
 4. In **Look → Dither**, choose a pattern and amount. Pattern Mixing and Where to Dither reveal blend controls, custom inputs and masks when needed. **Floyd–Steinberg** uses serpentine error diffusion; set Diffusion to 1 for full strength. It requires channel or palette quantization and excludes custom Hald LUTs. **Source & Variation** holds input encoding and the random seed.
 5. **Generate Texture** processes into a separate packed image, with progress and Cancel. The button reads **Generate Palette** or **Generate LUT** when making those assets. **Source**, **Result**, and **Compare** switch the Image Editor display. **Auto** updates when controls change; image painting still needs Generate.
@@ -27,6 +27,12 @@ The build also produces a `-legacy.zip` for the legacy Add-ons installer. Use a 
 7. Open **Export** to choose resolution and **Save PNG**, **Use in Active Material**, or open **Batch Export**. Preview Smoothing and Palette & LUT Tools are separate expandable sections. PNG export excludes smoothing and mask preview and saves without the scene's AgX/Filmic transform. Applying to a material is undoable and requires a ready texture with previews disabled.
 
 **Output Size** can retain the source dimensions as enlarged pixel blocks or produce the actual low-resolution texture. The source-resolution option uses nearest sampling for clean output. Bilinear and N64 three-point filtering are preview options.
+
+### Area / Box and Cluster sampling
+
+![Three panels showing a warning sign over fine diagonal stripes. From left to right, the source, Area / Box with a smooth background, and Cluster with a sharper sign edge.](examples/sampling.png)
+
+From left to right, **Source**, **Area / Box**, and **Cluster**. Both results use the same 36 × 28 grid and source colors. Area / Box smooths the fine diagonal stripes. Cluster keeps the orange sign edge and dark outline distinct.
 
 Switching sources restores each source's last result, processing controls, input
 encoding, and custom pattern/mask/palette/LUT image selections. This survives
@@ -85,13 +91,16 @@ the limits of each model.
 
 **Custom Palette Image** accepts up to 256 distinct visible 8-bit RGB colors. Use a swatch image without gradients or antialiasing. Generated palettes can be output as a 16 × 16 swatch image, with unused entries filled using the first color.
 
+In **Look → Color**, choose **Palette / LUT** and click **Import Palette File** to load a JASC `.pal`, GIMP `.gpl`, or `.hex` file with one six-digit RGB color per line. PixelC3 selects the palette for the current source and packs it as a reusable swatch image in the .blend. Imported palettes can contain up to 256 distinct colors.
+
 **Custom Hald LUT** uses red-fastest RGB indexing with top-down image rows. Supported square sizes include 64, 512, and 4096. **Output Palette to Hald LUT** and **Output Default Hald LUT** produce 4096 × 4096 images (Hald level 16, cube side 256). The LUT output option takes precedence over palette swatch output.
 
 ## Image handling and limits
 
 - File and Generated images, up to 16,777,216 pixels, are supported. Bake UDIMs, sequences, movie frames, and render results to ordinary image files first.
 - Processing uses straight RGBA and sRGB values. The adapter flips Blender's bottom-up buffers, unpremultiplies premultiplied sources, and recognizes sRGB, Linear Rec.709, Raw, and Non-Color. Other OCIO spaces require prior conversion or an explicit Input Encoding override. HDR values are clipped to the 0–1 texture range.
-- Outputs are 8-bit RGBA. Bilinear sampling uses premultiplied alpha to avoid dark/colored fringes. Fully transparent pixels do not participate in palette training.
+- Outputs are 8-bit RGBA. Bilinear and area sampling use premultiplied alpha to avoid dark or colored fringes. Alpha Cutout runs after sampling. Fully transparent cells are excluded from palette training, including cells removed by the cutout.
+- Cluster sampling weights colors by opacity and pixel overlap. Large cells use a repeatable stratified color sample, and all cells use full area coverage for alpha.
 - Generated palette training samples at most 12,288 visible pixels, deterministically seeded, and uses bounded distance matrices. The requested color count is an upper bound when there are fewer distinct colors.
 - Large LUTs and perceptual searches through full hardware RGB grids can take time. Generate provides progress and cancellation; custom presets and source switches cancel obsolete jobs. The numerical worker never imports Blender's API. Inputs are snapshotted on the main thread, and a finished result is committed on the main thread. Manual Generate is required for LUT output; automatic LUT regeneration is disabled. Exporting a ready palette/LUT reuses the generated pixels.
 - Floyd–Steinberg processes pixels sequentially. Large grids, especially with perceptual searches through the 32,768-color GBC profile, take longer; choose a smaller pixel grid or RGB application space for faster processing. PNG transfer/saving is on the main thread between batch workers.

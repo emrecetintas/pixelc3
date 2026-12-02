@@ -15,7 +15,7 @@ from bpy.props import BoolProperty, CollectionProperty, EnumProperty, FloatPrope
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 import numpy as np
 
-from . import core, jobs, processing
+from . import core, jobs, palette_files, processing
 from .palettes import PALETTE_ITEMS
 
 _pending = {}
@@ -207,7 +207,14 @@ class Pixel4everSettings(bpy.types.PropertyGroup):
     pixel_count: IntProperty(name="Square Pixel Count", description="Count across the smallest image dimension", default=256, min=1, max=2048, update=queue_update)
     pixel_x: IntProperty(name="Pixel Count X", default=256, min=1, max=2048, update=queue_update)
     pixel_y: IntProperty(name="Pixel Count Y", default=256, min=1, max=2048, update=queue_update)
-    downscale: enum([choice("NEAREST", "Crisp / Nearest"), choice("SOFTER", "Smooth / Bilinear", "Sample the center of each pixel with bilinear interpolation")], "Sampling", "NEAREST")
+    downscale: enum([choice("NEAREST", "Crisp / Nearest"),
+                     choice("SOFTER", "Smooth / Bilinear", "Sample the center of each pixel with bilinear interpolation"),
+                     choice("AREA", "Area / Box", "Average the full area of each grid cell to reduce aliasing"),
+                     choice("CLUSTER", "Cluster", "Use the dominant group of visible colors in each grid cell for sharper color boundaries")],
+                    "Sampling", "NEAREST")
+    alpha_threshold: FloatProperty(name="Alpha Cutout", default=0, min=0, max=1, subtype="FACTOR",
+                                  description="At zero, preserve sampled alpha. Pixels at or above a positive threshold become opaque, and the rest become transparent",
+                                  update=queue_update)
     preview_filter: enum([choice("NONE", "None"), choice("BILINEAR", "Bilinear"), choice("N64", "N64 3-Point")], "Preview Texture Filtering", "NONE")
     output_size: enum([choice("SOURCE", "Source Resolution", "Upscale pixel blocks to the source dimensions"), choice("PIXELS", "Pixel Resolution", "Keep the reduced image dimensions; use Closest texture filtering")], "Output Size", "SOURCE")
     dither: enum([choice("NONE", "None"), choice("WHITE", "White Noise"), choice("BLUE", "Blue Noise (Approx.)"), choice("BAYER", "Bayer 4 × 4"), choice("PATTERN", "Pattern"), choice("CUSTOM", "Custom Dither Pattern"), choice("AMOGUS", "Diamond Tile", "Repeat a geometric 5 × 5 tile"), choice('FLOYD_STEINBERG', 'Floyd–Steinberg', 'Serpentine error diffusion into palette colors or channel levels')], "Dither Type", "NONE")
@@ -398,7 +405,8 @@ def commit_result(scene, result, config, started, cache_hit=False):
 
 
 RESET_GROUPS = {
-    'DIMENSIONS': {'separate_xy', 'pixel_count', 'pixel_x', 'pixel_y', 'downscale', 'output_size', 'preview_filter'},
+    'DIMENSIONS': {'separate_xy', 'pixel_count', 'pixel_x', 'pixel_y', 'downscale', 'alpha_threshold',
+                   'output_size', 'preview_filter'},
     'QUANTIZATION': {'quantize', 'initialize', 'creation_space', 'palette_preset', 'apply_space', 'quality',
                      'colors', 'gamma', 'force_colors', 'output_palette', 'output_lut', 'range_adaptive',
                      'channel_mode', 'channel_colors', 'channel_bits', 'default_lut'},
@@ -474,6 +482,40 @@ class P4EVER_OT_load(bpy.types.Operator, ImportHelper):
         except RuntimeError as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
+
+
+class P4EVER_OT_import_palette(bpy.types.Operator, ImportHelper):
+    bl_idname = 'pixel4ever.import_palette'
+    bl_label = 'Import Palette File'
+    bl_description = 'Load a JASC .pal, GIMP .gpl, or RGB .hex file as a packed swatch image'
+    bl_options = {'REGISTER', 'UNDO'}
+    filter_glob: StringProperty(default='*.pal;*.gpl;*.hex', options={'HIDDEN'})
+
+    def execute(self, context):
+        image = None
+        try:
+            path = Path(bpy.path.abspath(self.filepath))
+            palette = palette_files.load_palette(path)
+            swatch = core.palette_swatch(palette)
+            height, width = swatch.shape[:2]
+            image = bpy.data.images.new(f'{path.stem} Palette', width=width, height=height, alpha=True)
+            write_image(core.Result(swatch, palette, (width, height), 'PALETTE'), image.name, image)
+        except (OSError, ValueError, RuntimeError, MemoryError) as error:
+            if image is not None:
+                bpy.data.images.remove(image)
+            self.report({'ERROR'}, str(error))
+            return {'CANCELLED'}
+        image.use_fake_user = True
+        settings = context.scene.pixel4ever
+        with suspend_updates(settings):
+            settings.custom_palette = image
+            settings.quantize = 'PALETTE'
+            settings.palette_preset = 'CUSTOM_PALETTE'
+            settings.default_lut = False
+        settings.last_error = ''
+        queue_update(settings, context)
+        self.report({'INFO'}, f'Imported {len(palette)} colors from {path.name}')
+        return {'FINISHED'}
 
 
 class P4EVER_OT_relink_source(bpy.types.Operator, ImportHelper):
@@ -781,7 +823,8 @@ class P4EVER_PT_view(bpy.types.Panel):
 from . import batch, presets
 
 _CLASSES = (Pixel4everOutput, Pixel4everBatchItem, Pixel4everSettings, P4EVER_OT_reset, P4EVER_OT_commit, P4EVER_OT_cancel,
-            P4EVER_OT_load, P4EVER_OT_relink_source, P4EVER_OT_use_image, P4EVER_OT_generate, P4EVER_OT_compare,
+            P4EVER_OT_load, P4EVER_OT_import_palette, P4EVER_OT_relink_source, P4EVER_OT_use_image,
+            P4EVER_OT_generate, P4EVER_OT_compare,
             P4EVER_OT_show, P4EVER_OT_export, P4EVER_OT_export_packed_result, P4EVER_OT_apply,
             *presets.CLASSES, *batch.CLASSES,
             P4EVER_PT_image, P4EVER_PT_view)
