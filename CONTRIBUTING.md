@@ -15,7 +15,7 @@ python3 -m venv .venv
 python -m pip install "numpy>=1.26,<3"
 python -m unittest discover -s tests -p test_processing.py
 python tools/build.py
-blender --command extension validate dist/pixelc3-0.5.0-extension.zip
+blender --command extension validate dist/pixelc3-0.5.1-extension.zip
 ```
 
 Use `python tools/build.py --source` to include the source ZIP in a release build.

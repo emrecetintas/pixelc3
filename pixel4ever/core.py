@@ -146,6 +146,8 @@ def _area_axis(image, axis, size, premultiply):
     rows, length = source.shape[:2]
     out = np.empty((rows, size, 4), np.float32)
     starts, remainders = np.divmod(np.arange(size, dtype=np.int64) * length, size)
+    # Keep the boundary math wide, then use NumPy's native index width for reduceat.
+    starts = starts.astype(np.intp, copy=False)
     fractions = (remainders[1:] / size)[None, :, None]
     stripe = max(1, min(128, 131072 // length))
     for start in range(0, rows, stripe):
@@ -224,7 +226,7 @@ def _resize_cluster(image, width, height, progress):
     step = 65536 // samples
     rng = np.random.default_rng(0)
     for start in range(0, width * height, step):
-        y, x = np.divmod(np.arange(start, min(start + step, width * height)), width)
+        y, x = np.divmod(np.arange(start, min(start + step, width * height), dtype=np.int64), width)
         xs, wx = _cluster_axis_samples(w, width, x, span_x, rng)
         ys, wy = _cluster_axis_samples(h, height, y, span_y, rng)
         pixels = image[ys[:, :, None], xs[:, None, :]].reshape(-1, samples, 4)

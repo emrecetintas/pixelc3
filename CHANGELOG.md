@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- Fix a Windows file lock that could interrupt background generation and batch export while Blender updated the progress display.
+
 ## 0.5.0
 
 - Add **Area / Box** sampling for downscaling detailed textures and **Alpha Cutout** for hard-edged sprites.

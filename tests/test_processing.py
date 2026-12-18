@@ -8,9 +8,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import numpy as np
 
-from pixel4ever import core, palette_files, palettes, processing
+from pixel4ever import core, palette_files, palettes, processing, worker
 
 
 class PaletteFileTests(unittest.TestCase):
@@ -212,6 +213,28 @@ class ProcessingTests(unittest.TestCase):
             status = json.loads((root / 'status.json').read_text())
             self.assertEqual(status['fraction'], 1)
             self.assertEqual(status['stage'], 'Ready')
+
+    def test_worker_finishes_when_progress_file_is_locked(self):
+        config = replace(self.config, palette_preset='C64')
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            np.savez(root / 'inputs.npz', source=self.image)
+            (root / 'settings.json').write_text(json.dumps(asdict(config)))
+            status = root / 'status.json'
+            status.write_text('{"fraction": 0, "stage": "Starting"}')
+            replace_file = Path.replace
+
+            def deny_status_replace(path, destination):
+                if destination == status:
+                    raise PermissionError(13, 'Access is denied', str(destination))
+                return replace_file(path, destination)
+
+            with patch.object(Path, 'replace', autospec=True, side_effect=deny_status_replace) as publish:
+                worker.main(root)
+            publish.assert_any_call(root / 'status.tmp', status)
+            self.assertEqual(json.loads(status.read_text())['fraction'], 0)
+            self.assertEqual(json.loads((root / 'result.json').read_text())['kind'], 'TEXTURE')
+            np.testing.assert_array_equal(np.load(root / 'pixels.npy'), core.process(self.image, config).pixels)
 
     def test_floyd_steinberg_worker_matches_direct_processing(self):
         config = replace(self.config, dither='FLOYD_STEINBERG', palette_preset='C64', apply_space='OKLAB')

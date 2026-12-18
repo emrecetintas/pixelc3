@@ -188,12 +188,13 @@ def poll():
             result = job['cached']
             if result is None:
                 root = Path(job['temp'].name)
-                status_path = root / 'status.json'
-                if status_path.exists():
-                    status = json.loads(status_path.read_text())
-                    _progress(job, status['fraction'], status['stage'])
                 code = job['process'].poll()
                 if code is None:
+                    try:
+                        status = json.loads((root / 'status.json').read_text())
+                    except (FileNotFoundError, PermissionError):
+                        continue
+                    _progress(job, status['fraction'], status['stage'])
                     continue
                 if code:
                     error = root / 'error.txt'

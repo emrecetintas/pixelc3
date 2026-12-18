@@ -11,7 +11,7 @@ A Blender add-on for turning image textures into pixel art. Set the pixel grid, 
 Requires Blender 4.2 or newer. Use the extension ZIP from the project's releases or build it from the checkout with `python3 tools/build.py` (Python 3.11+).
 
 1. In Blender, open **Edit → Preferences → Get Extensions**.
-2. Open the menu at the top right, choose **Install from Disk**, and select `pixelc3-0.5.0-extension.zip`. Local builds are in `dist/`.
+2. Open the menu at the top right, choose **Install from Disk**, and select `pixelc3-0.5.1-extension.zip`. Local builds are in `dist/`.
 3. Enable PixelC3. In an **Image Editor** or **3D View**, press **N** and open the **PixelC3** tab.
 
 The build also produces a `-legacy.zip` for the legacy Add-ons installer. Use a single install method. Install the updated extension ZIP over an existing extension to upgrade.

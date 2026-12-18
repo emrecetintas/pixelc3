@@ -30,9 +30,13 @@ def main(directory):
         now = time.monotonic()
         if force or now - last_write > .1:
             temporary = root / 'status.tmp'
-            temporary.write_text(json.dumps({'fraction': fraction, 'stage': stage}))
-            temporary.replace(root / 'status.json')
             last_write = now
+            try:
+                temporary.write_text(json.dumps({'fraction': fraction, 'stage': stage}))
+                temporary.replace(root / 'status.json')
+            except PermissionError:
+                # Windows can lock the snapshot while Blender reads it. Skip this update.
+                return
 
     try:
         config = core.Settings(**json.loads((root / 'settings.json').read_text()))
